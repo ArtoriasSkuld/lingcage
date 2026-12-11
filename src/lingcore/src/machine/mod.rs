@@ -1000,9 +1000,8 @@ pub struct Machine<H: Hypervisor> {
     /// Moment the assembly began, log lines of the phases count from it.
     assembled: Instant,
     state: State,
-    /// Set if the guest has host PCI functions accessed by its vCPU threads,
-    /// reach.
-    has_vfio: bool,
+    /// Descriptors of the host PCI functions accessed by the vCPU threads.
+    vfio_fds: Vec<RawFd>,
 }
 
 impl<H: Hypervisor> Machine<H> {
@@ -1275,7 +1274,7 @@ impl<H: Hypervisor> Machine<H> {
         );
 
         #[cfg(all(feature = "vfio", target_arch = "x86_64"))]
-        if !config.vfio.is_empty() {
+        let vfio_fds = if !config.vfio.is_empty() {
             use crate::devices::pci::vfio::{DmaDomain, VfioPci};
             let domain =
                 DmaDomain::new(vm.create_vfio_device()?, ram.clone()).map_err(Error::Vfio)?;
@@ -1283,6 +1282,7 @@ impl<H: Hypervisor> Machine<H> {
                 .as_ref()
                 .ok_or(Error::VfioConfig("requires a PCI bus"))?;
             let high = pci_high_window(config)?;
+            let mut vfio_fds = Vec::with_capacity(config.vfio.len());
             for path in &config.vfio {
                 let device = VfioPci::new(
                     path,
@@ -1292,10 +1292,16 @@ impl<H: Hypervisor> Machine<H> {
                     vec![(PCI_WINDOW_AT, PCI_WINDOW_SIZE), high],
                 )
                 .map_err(Error::Vfio)?;
+                vfio_fds.push(device.as_raw_fd());
                 pci.with(|pci| pci.add_device(Box::new(device)))?;
             }
             domain.map_ram().map_err(Error::Vfio)?;
-        }
+            vfio_fds
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(all(feature = "vfio", target_arch = "x86_64")))]
+        let vfio_fds = Vec::new();
 
         // The description names the devices on the bus with their lines, so
         // command line carries no `virtio_mmio.device=` fragments, and vCPU 0
@@ -1340,7 +1346,7 @@ impl<H: Hypervisor> Machine<H> {
             ),
             assembled,
             state: State::Created,
-            has_vfio: !config.vfio.is_empty(),
+            vfio_fds,
         })
     }
 
@@ -1587,7 +1593,7 @@ impl<H: Hypervisor> Machine<H> {
         self.state.valid_transition(State::Running)?;
         let confine = |thread| self.confine.map(|how| Filter::new(thread, how)).transpose();
         let driving = confine(Thread::Vcpu {
-            vfio: self.has_vfio,
+            vfio_fds: self.vfio_fds.clone(),
         })?;
         // Device thread with the stack opens host sockets and one with a
         // shared directory reaches the filesystem, each adds calls to its

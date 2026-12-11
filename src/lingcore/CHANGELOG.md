@@ -158,6 +158,9 @@
   0.2.0 API.
 - \[[#39](https://github.com/lingcage/lingcage/pull/39)\] `Vm::Memory` is `'static`, breaking the
   0.2.0 API.
+- \[[#45](https://github.com/lingcage/lingcage/pull/45)\] `seccomp::Thread::Vcpu` takes `vfio_fds`
+  in place of `vfio`, limiting `pread64` and `pwrite64` on vCPU threads to the assigned VFIO
+  devices, breaking the 0.2.0 API.
 
 ### Fixed
 
